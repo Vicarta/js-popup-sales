@@ -112,10 +112,10 @@ async function boot(): Promise<void> {
       @media (min-width: 521px) and (max-height: 500px) { .panel { bottom: 16px; height: calc(100dvh - 32px); } }
       @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; } }
     </style>
-    <button class="launcher" type="button" data-chat-launcher aria-expanded="false" aria-controls="partition-recovery-chat-dialog">Ask about partition recovery</button>
-    <section class="panel" id="partition-recovery-chat-dialog" data-chat-dialog role="dialog" aria-modal="false" aria-label="Partition Recovery Assistant" hidden>
+    <button class="launcher" type="button" data-chat-launcher aria-expanded="false" aria-controls="partition-recovery-chat-dialog">Lost files or a whole drive? Ask here</button>
+    <section class="panel" id="partition-recovery-chat-dialog" data-chat-dialog role="dialog" aria-modal="false" aria-label="Data Recovery Assistant" hidden>
       <header class="header">
-        <div><div class="title">Partition Recovery Assistant</div><div class="subtitle">Answers about recovering partitions</div></div>
+        <div><div class="title">Data Recovery Assistant</div><div class="subtitle">How to get back deleted files, lost or formatted drives</div></div>
         <button class="close" type="button" data-chat-close aria-label="Close chat">×</button>
       </header>
       <p class="notice">You’re chatting with AI. Our team may review this conversation to improve the assistant.</p>
@@ -126,8 +126,8 @@ async function boot(): Promise<void> {
       </div>
       <a class="source" data-chat-source target="_blank" rel="noopener noreferrer" hidden></a>
       <form class="composer" data-chat-form>
-        <label class="sr-only" for="partition-recovery-chat-input">Ask about partition recovery</label>
-        <textarea class="input" id="partition-recovery-chat-input" data-chat-input aria-label="Ask about partition recovery" placeholder="Ask about partition recovery" maxlength="4000" rows="2"></textarea>
+        <label class="sr-only" for="partition-recovery-chat-input">Ask the Data Recovery Assistant</label>
+        <textarea class="input" id="partition-recovery-chat-input" data-chat-input aria-label="Ask the Data Recovery Assistant" placeholder="E.g. my D: drive is gone after reinstalling Windows" maxlength="4000" rows="2"></textarea>
         <button class="send" type="submit" data-chat-send>Send</button>
       </form>
     </section>
@@ -161,7 +161,7 @@ async function boot(): Promise<void> {
   chat.demo = true;
   chat.chatStyle = { width: "100%", height: "100%", border: "0", borderRadius: "0", fontFamily: "inherit", backgroundColor: "#fff" };
   chat.auxiliaryStyle = "#input{display:none!important}.chat-plain-text{white-space:pre-wrap;overflow-wrap:anywhere}";
-  chat.introMessage = { html: safeMessageHtml("Tell me what happened to your partition, and I’ll help you understand possible next steps.") };
+  chat.introMessage = { html: safeMessageHtml('Tell me what happened, for example "drive D: disappeared after a Windows update", and I\'ll suggest what to do next.') };
   chat.messageStyles = {
     default: {
       user: { bubble: { backgroundColor: "#0b6b68", color: "#fff", borderRadius: "14px 14px 4px 14px" } },
