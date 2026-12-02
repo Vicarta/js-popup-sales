@@ -5,13 +5,18 @@ const RETRY_WINDOW_MS = 72 * 60 * 60 * 1000;
 
 declare global {
   interface Window {
-    PartitionRecoveryChatConfig?: { apiOrigin?: string };
+    PartitionRecoveryChatConfig?: { apiOrigin?: string; resumeConversation?: boolean };
   }
 }
 
 interface ReplyPayload {
   reply?: string;
   source?: { title?: string; url?: string };
+}
+
+interface HistoryPayload {
+  messages?: Array<{ role?: string; text?: string }>;
+  source?: ReplyPayload["source"];
 }
 
 interface PendingTurn {
@@ -21,6 +26,7 @@ interface PendingTurn {
 }
 
 class ExpiredTurnError extends Error {}
+class RejectedTurnError extends Error {}
 
 function configuredApiOrigin(): string | null {
   const { hostname, origin } = window.location;
@@ -72,6 +78,7 @@ async function boot(): Promise<void> {
     return;
   }
   let sessionId = crypto.randomUUID();
+  const resumeConversation = window.PartitionRecoveryChatConfig?.resumeConversation !== false;
 
   const host = document.createElement("div");
   host.dataset.partitionRecoveryChatHost = "";
@@ -146,14 +153,88 @@ async function boot(): Promise<void> {
   const chat = shadow.querySelector<"deep-chat">("deep-chat") as DeepChat;
   let failedTurn: PendingTurn | null = null;
   let busy = false;
+  let browserToken: string | null = null;
+  let restored = !resumeConversation;
+  let restorePromise: Promise<void> | null = null;
+
+  const getBrowserToken = () => {
+    if (browserToken) return browserToken;
+    const storageKey = `partition-recovery-chat.resume.v1.${encodeURIComponent(apiOrigin)}`;
+    try {
+      const existing = window.localStorage.getItem(storageKey);
+      if (existing && /^[0-9a-f]{64}$/.test(existing)) {
+        browserToken = existing;
+        return browserToken;
+      }
+    } catch {
+      // Keep this visitor's key in memory when browser storage is unavailable.
+    }
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    browserToken = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    try {
+      window.localStorage.setItem(storageKey, browserToken);
+    } catch {
+      // This page can still use the in-memory key for the current visit.
+    }
+    return browserToken;
+  };
+
+  const restoreHistory = (): Promise<void> => {
+    if (!resumeConversation || restored) return Promise.resolve();
+    if (restorePromise) return restorePromise;
+    sendButton.disabled = true;
+    retryButton.hidden = true;
+    errorPanel.hidden = true;
+    waiting.textContent = "Loading your earlier conversation…";
+    waiting.hidden = false;
+    restorePromise = (async () => {
+      const response = await fetch(apiUrl(apiOrigin, "/api/partition-recovery-chat/history"), {
+        cache: "no-store", credentials: "omit", mode: "cors",
+        headers: { Authorization: `Bearer ${getBrowserToken()}` },
+      });
+      if (!response.ok) throw new Error("The conversation could not be loaded.");
+      const history = await response.json() as HistoryPayload;
+      if (!Array.isArray(history.messages)) throw new Error("The conversation could not be loaded.");
+      for (const message of history.messages) {
+        if ((message.role === "user" || message.role === "assistant") && typeof message.text === "string") {
+          chat.addMessage({ role: message.role === "assistant" ? "ai" : "user", html: safeMessageHtml(message.text) });
+        }
+      }
+      updateSource(history.source);
+      restored = true;
+      errorPanel.hidden = true;
+    })().catch(() => {
+      errorText.textContent = "We couldn’t load your earlier conversation. Try again before sending a message.";
+      errorPanel.hidden = false;
+      retryButton.hidden = false;
+      sendButton.disabled = true;
+    }).finally(() => {
+      restorePromise = null;
+      waiting.textContent = "Working on your answer…";
+      waiting.hidden = true;
+      if (restored) sendButton.disabled = false;
+      requestAnimationFrame(() => chat.scrollToBottom());
+    });
+    return restorePromise;
+  };
 
   const showExpiredTurn = () => {
     failedTurn = null;
-    sessionId = crypto.randomUUID();
+    if (!resumeConversation) sessionId = crypto.randomUUID();
     sendButton.disabled = false;
     retryButton.disabled = false;
     retryButton.hidden = true;
     errorText.textContent = "This request expired. Please enter your message again and send it to start a new request.";
+    errorPanel.hidden = false;
+    input.focus();
+  };
+
+  const showRejectedTurn = () => {
+    failedTurn = null;
+    sendButton.disabled = false;
+    retryButton.disabled = false;
+    retryButton.hidden = true;
+    errorText.textContent = "This request is no longer active. Send a new message to continue your conversation.";
     errorPanel.hidden = false;
     input.focus();
   };
@@ -186,10 +267,13 @@ async function boot(): Promise<void> {
       cache: "no-store",
       credentials: "omit",
       mode: "cors",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, requestId: turn.requestId, userMessage: turn.userMessage, createdAt: turn.createdAt }),
+      headers: resumeConversation
+        ? { "Content-Type": "application/json", Authorization: `Bearer ${getBrowserToken()}` }
+        : { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(resumeConversation ? {} : { sessionId }), requestId: turn.requestId, userMessage: turn.userMessage, createdAt: turn.createdAt }),
     });
     if (response.status === 410) throw new ExpiredTurnError();
+    if (resumeConversation && response.status === 409) throw new RejectedTurnError();
     if (!response.ok) throw new Error("The assistant is temporarily unavailable.");
     const result = await response.json() as ReplyPayload;
     if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The assistant returned an empty reply.");
@@ -216,6 +300,8 @@ async function boot(): Promise<void> {
     }
 
     try {
+      if (resumeConversation && !restored) await restoreHistory();
+      if (resumeConversation && !restored) return;
       const result = await requestReply(turn);
       chat.addMessage({ role: "ai", html: safeMessageHtml(result.reply) });
       updateSource(result.source);
@@ -224,6 +310,8 @@ async function boot(): Promise<void> {
     } catch (error) {
       if (error instanceof ExpiredTurnError) {
         showExpiredTurn();
+      } else if (error instanceof RejectedTurnError) {
+        showRejectedTurn();
       } else {
         failedTurn = turn;
         errorText.textContent = "We couldn’t get a reply. Please try again.";
@@ -234,7 +322,7 @@ async function boot(): Promise<void> {
       waiting.hidden = true;
       retryButton.disabled = false;
       retryButton.textContent = "Try again";
-      sendButton.disabled = failedTurn !== null;
+      sendButton.disabled = failedTurn !== null || (resumeConversation && !restored);
       requestAnimationFrame(() => {
         if (panel.hidden) return;
         chat.scrollToBottom();
@@ -257,6 +345,7 @@ async function boot(): Promise<void> {
     panel.hidden = false;
     launcher.setAttribute("aria-expanded", "true");
     requestAnimationFrame(() => input.focus());
+    void restoreHistory();
   });
   closeButton.addEventListener("click", close);
   shadow.addEventListener("keydown", (event) => {
@@ -271,7 +360,7 @@ async function boot(): Promise<void> {
   });
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (busy || failedTurn) return;
+    if (busy || failedTurn || (resumeConversation && !restored)) return;
     const content = input.value;
     if (!content.trim()) return;
     input.value = "";
@@ -280,6 +369,10 @@ async function boot(): Promise<void> {
     void sendRequest(turn);
   });
   retryButton.addEventListener("click", () => {
+    if (resumeConversation && !restored && !busy) {
+      void restoreHistory();
+      return;
+    }
     if (!failedTurn || busy) return;
     void sendRequest(failedTurn, true);
   });
