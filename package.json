@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "build:js-popup-sales": "vite build --config vite.js-popup-sales.config.ts",
+    "build:partition-recovery-chat": "vite build --config vite.partition-recovery-chat.config.ts",
     "build:dev": "vite build --mode development",
     "lint": "eslint .",
     "preview": "vite preview"
@@ -45,6 +46,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^3.6.0",
+    "deep-chat": "2.5.1",
     "embla-carousel-react": "^8.6.0",
     "input-otp": "^1.4.2",
     "lucide-react": "^0.462.0",
