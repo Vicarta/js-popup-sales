@@ -80,6 +80,17 @@ async function boot(): Promise<void> {
   }
   let sessionId = crypto.randomUUID();
   const resumeConversation = window.PartitionRecoveryChatConfig?.resumeConversation !== false;
+  const testSetting = new URLSearchParams(window.location.search).get("di_chat_test");
+  let testMode = testSetting === "1";
+  try {
+    if (testSetting === "1") window.localStorage.setItem("partition-recovery-chat.test-mode", "1");
+    if (testSetting === "0") window.localStorage.removeItem("partition-recovery-chat.test-mode");
+    if (testSetting !== "1" && testSetting !== "0") {
+      testMode = window.localStorage.getItem("partition-recovery-chat.test-mode") === "1";
+    }
+  } catch {
+    // The URL setting still applies to this page when storage is unavailable.
+  }
 
   const host = document.createElement("div");
   host.dataset.partitionRecoveryChatHost = "";
@@ -220,7 +231,7 @@ async function boot(): Promise<void> {
 
   const getBrowserToken = () => {
     if (browserToken) return browserToken;
-    const storageKey = `partition-recovery-chat.resume.v1.${encodeURIComponent(apiOrigin)}`;
+    const storageKey = `partition-recovery-chat.resume.v1.${encodeURIComponent(apiOrigin)}${testMode ? ".test" : ""}`;
     try {
       const existing = window.localStorage.getItem(storageKey);
       if (existing && /^[0-9a-f]{64}$/.test(existing)) {
@@ -335,7 +346,7 @@ async function boot(): Promise<void> {
       headers: resumeConversation
         ? { "Content-Type": "application/json", Authorization: `Bearer ${getBrowserToken()}` }
         : { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(resumeConversation ? {} : { sessionId }), requestId: turn.requestId, userMessage: turn.userMessage, createdAt: turn.createdAt }),
+      body: JSON.stringify({ ...(resumeConversation ? {} : { sessionId }), requestId: turn.requestId, userMessage: turn.userMessage, createdAt: turn.createdAt, testMode }),
     });
     if (response.status === 410) throw new ExpiredTurnError();
     if (resumeConversation && response.status === 409) throw new RejectedTurnError();
@@ -412,6 +423,10 @@ async function boot(): Promise<void> {
     panel.hidden = false;
     launcher.hidden = true;
     launcher.setAttribute("aria-expanded", "true");
+    if (!testMode) {
+      const analytics = window as Window & { dataLayer?: Array<{ event: string }> };
+      (analytics.dataLayer ??= []).push({ event: "di_chat_open" });
+    }
     requestAnimationFrame(() => closeButton.focus({ preventScroll: true }));
     void restoreHistory();
   });
